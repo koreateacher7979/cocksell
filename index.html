@@ -1,0 +1,160 @@
+/**
+ * 참마음배드민턴클럽 셔틀콕 공동구매 중계 및 동기화 스크립트
+ * 개발자: 참마음 클럽 총무 김병찬
+ */
+function doGet(e) {
+  try {
+    const params = e.parameter;
+    const action = params.action;
+    const sheetName = params.sheetName;
+    
+    if (!sheetName) {
+      return ContentService.createTextOutput(JSON.stringify({ success: false, message: "시트명이 지정되지 않았습니다." }))
+        .setMimeType(ContentService.MimeType.JSON);
+    }
+    
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const sheet = ss.getSheetByName(sheetName);
+    
+    if (!sheet) {
+      return ContentService.createTextOutput(JSON.stringify({ success: false, message: "시트를 찾을 수 없습니다: " + sheetName }))
+        .setMimeType(ContentService.MimeType.JSON);
+    }
+    
+    // --- [기능 1] 데이터 읽기 및 모델명 추출 ---
+    if (action === 'read') {
+      const model = sheet.getRange("A1").getValue() || "";
+      const lastRow = sheet.getLastRow();
+      
+      if (lastRow < 5) {
+        return ContentService.createTextOutput(JSON.stringify({ success: true, model: model, data: [] }))
+          .setMimeType(ContentService.MimeType.JSON);
+      }
+      
+      // 5행부터 데이터 읽기 (A열~I열)
+      const dataRange = sheet.getRange(5, 1, lastRow - 4, 9);
+      const values = dataRange.getValues();
+      
+      return ContentService.createTextOutput(JSON.stringify({ success: true, model: model, data: values }))
+        .setMimeType(ContentService.MimeType.JSON);
+    }
+    
+    // --- [기능 2] 데이터 수정 (체크박스 및 대리수령 등) ---
+    if (action === 'update') {
+      const row = parseInt(params.row);
+      const col = parseInt(params.col);
+      let value = params.value;
+      
+      if (value === 'true' || value === true) value = true;
+      else if (value === 'false' || value === false) value = false;
+      
+      sheet.getRange(row, col).setValue(value);
+      
+      // [수정] 대시보드에서 수령 체크 시 구글 시트에도 시간을 함께 기록
+      if (col === 7) {
+        const timeCell = sheet.getRange(row, 8);
+        if (value === true) {
+          const now = new Date();
+          timeCell.setValue(now);
+          timeCell.setNumberFormat('yyyy-MM-dd HH:mm:ss');
+        } else {
+          timeCell.clearContent();
+        }
+      }
+
+      // [수정] 입금과 수령 모두 완료 시 배경색 적용
+      if (col === 6 || col === 7) {
+        const valF = sheet.getRange(row, 6).getValue();
+        const valG = sheet.getRange(row, 7).getValue();
+        const rowRange = sheet.getRange(row, 1, 1, sheet.getLastColumn());
+        if (valF === true && valG === true) {
+          rowRange.setBackground("#D9EAD3");
+        } else {
+          rowRange.setBackground(null);
+        }
+      }
+      
+      return ContentService.createTextOutput(JSON.stringify({ success: true }))
+        .setMimeType(ContentService.MimeType.JSON);
+    }
+    
+    // --- [기능 3] 신규 신청자 추가 ---
+    if (action === 'add') {
+      const name = params.name;
+      const price = Number(params.price) || 0;
+      const quantity = Number(params.quantity) || 0;
+      const total = Number(params.total) || (price * quantity); // 합계 금액 반영
+      
+      const lastRow = sheet.getLastRow();
+      const newNo = lastRow >= 4 ? lastRow - 3 : 1;
+      
+      // A:순번, B:신청자, C:단가, D:갯수, E:합계금액, F:입금여부, G:수령여부, H:수령시간, I:대리수령
+      sheet.appendRow([newNo, name, price, quantity, total, false, false, "", ""]);
+      
+      return ContentService.createTextOutput(JSON.stringify({ success: true }))
+        .setMimeType(ContentService.MimeType.JSON);
+    }
+    
+    // --- [기능 4] 신청자 삭제 ---
+    if (action === 'delete') {
+      const row = parseInt(params.row);
+      if (row >= 5) {
+        sheet.deleteRow(row);
+        
+        // 삭제 후 순번 재정렬
+        const lastRow = sheet.getLastRow();
+        if (lastRow >= 5) {
+          for (let r = 5; r <= lastRow; r++) {
+            sheet.getRange(r, 1).setValue(r - 4);
+          }
+        }
+      }
+      
+      return ContentService.createTextOutput(JSON.stringify({ success: true }))
+        .setMimeType(ContentService.MimeType.JSON);
+    }
+    
+    return ContentService.createTextOutput(JSON.stringify({ success: false, message: "잘못된 요청입니다." }))
+      .setMimeType(ContentService.MimeType.JSON);
+      
+  } catch (error) {
+    return ContentService.createTextOutput(JSON.stringify({ success: false, message: error.toString() }))
+      .setMimeType(ContentService.MimeType.JSON);
+  }
+}
+
+/**
+ * 구글 시트에서 직접 편집이 발생할 때 실행되는 함수 (시간 기록 및 행 색상 변경)
+ */
+function onEdit(e) {
+  const range = e.range;
+  const sheet = range.getSheet();
+  const row = range.getRow();
+  const col = range.getColumn();
+  
+  if (row < 5) return;
+
+  // G열(7열) 수령여부 체크 시 H열(8열)에 시간 기록
+  if (col === 7) {
+    const timeCell = sheet.getRange(row, 8);
+    if (range.getValue() === true) {
+      timeCell.setValue(new Date());
+      timeCell.setNumberFormat('yyyy-mm-dd hh:mm:ss');
+    } else {
+      timeCell.clearContent();
+    }
+  }
+
+  // F열(입금)과 G열(수령) 모두 체크 시 행 색상 초록색으로 변경
+  if (col === 6 || col === 7) {
+    const valF = sheet.getRange(row, 6).getValue();
+    const valG = sheet.getRange(row, 7).getValue();
+    const rowRange = sheet.getRange(row, 1, 1, sheet.getLastColumn());
+    
+    if (valF === true && valG === true) {
+      rowRange.setBackground("#D9EAD3");
+    } else {
+      rowRange.setBackground(null);
+    }
+  }
+}
